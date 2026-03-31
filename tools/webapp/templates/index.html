@@ -1,0 +1,254 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Heltec LoRa Dashboard</title>
+  <style>
+    :root {
+      --bg: #f6f3ea;
+      --panel: #fffdf7;
+      --ink: #17222d;
+      --accent: #0f766e;
+      --accent2: #b45309;
+      --border: #d7d2c7;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: "Trebuchet MS", "Segoe UI", sans-serif;
+      color: var(--ink);
+      background:
+        radial-gradient(circle at 20% 0%, #fffbe8 0, transparent 40%),
+        radial-gradient(circle at 80% 100%, #eef8ff 0, transparent 35%),
+        var(--bg);
+    }
+    .wrap { max-width: 1200px; margin: 0 auto; padding: 20px; }
+    h1 { margin: 0 0 12px; letter-spacing: 0.5px; }
+    .grid { display: grid; gap: 12px; grid-template-columns: repeat(12, 1fr); }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 12px;
+      box-shadow: 0 1px 0 #fff inset;
+    }
+    .span6 { grid-column: span 6; }
+    .span12 { grid-column: span 12; }
+    @media (max-width: 900px) {
+      .span6, .span12 { grid-column: span 12; }
+    }
+    .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    input, select, button {
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px 10px;
+      background: #fff;
+      color: var(--ink);
+    }
+    button {
+      background: linear-gradient(#fdfdfd, #ece7dd);
+      cursor: pointer;
+    }
+    button.primary {
+      background: linear-gradient(#d4fff5, #bbf7ea);
+      border-color: #7fd8c9;
+    }
+    .status {
+      font-size: 14px;
+      padding: 8px;
+      border-radius: 8px;
+      background: #f8f8f8;
+      border: 1px dashed var(--border);
+      white-space: pre-wrap;
+    }
+    #log {
+      width: 100%;
+      min-height: 320px;
+      resize: vertical;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px;
+      font-family: Consolas, monospace;
+      font-size: 12px;
+      background: #111827;
+      color: #c7ffd8;
+    }
+    .muted { color: #5b6772; font-size: 13px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>Heltec LoRa Web Dashboard</h1>
+    <div class="muted">Headless control for Node A / Node B over USB serial JSON.</div>
+
+    <div class="grid" style="margin-top:12px;">
+      <div class="card span6">
+        <h3>Connections</h3>
+        <div class="row">
+          <label>Node A</label>
+          <select id="portA"></select>
+          <button onclick="connectNode('A')" class="primary">Connect A</button>
+        </div>
+        <div class="row" style="margin-top:8px;">
+          <label>Node B</label>
+          <select id="portB"></select>
+          <button onclick="connectNode('B')" class="primary">Connect B</button>
+        </div>
+        <div class="row" style="margin-top:8px;">
+          <button onclick="refreshPorts()">Refresh Ports</button>
+          <button onclick="disconnectAll()">Disconnect All</button>
+          <button onclick="requestStatus()">Request Status</button>
+        </div>
+      </div>
+
+      <div class="card span6">
+        <h3>Node A Controls</h3>
+        <div class="row">
+          <button onclick="sendCmd('A',{cmd:'tx_enable',value:true})">TX On</button>
+          <button onclick="sendCmd('A',{cmd:'tx_enable',value:false})">TX Off</button>
+          <button onclick="sendCmd('A',{cmd:'send_now'})">Send Now</button>
+        </div>
+        <div class="row" style="margin-top:8px;">
+          <label>Interval ms</label>
+          <input id="txMs" value="1000" size="8" />
+          <button onclick="setIntervalMs()">Apply</button>
+        </div>
+      </div>
+
+      <div class="card span12">
+        <h3>RF Settings (apply to A and B)</h3>
+        <div class="row">
+          <label>Freq MHz</label><input id="freq" value="868.1" size="6" />
+          <label>SF</label><input id="sf" value="7" size="4" />
+          <label>BW kHz</label><input id="bw" value="125.0" size="6" />
+          <label>CR</label><input id="cr" value="5" size="4" />
+          <label>TX dBm</label><input id="txp" value="14" size="4" />
+          <button onclick="applyRf()" class="primary">Apply RF</button>
+        </div>
+      </div>
+
+      <div class="card span6">
+        <h3>Node A Status</h3>
+        <div id="statusA" class="status">waiting...</div>
+      </div>
+
+      <div class="card span6">
+        <h3>Node B Status</h3>
+        <div id="statusB" class="status">waiting...</div>
+      </div>
+
+      <div class="card span12">
+        <h3>Event Log</h3>
+        <textarea id="log" readonly></textarea>
+      </div>
+    </div>
+  </div>
+
+<script>
+let lastEventId = 0;
+
+function appendLog(line) {
+  const log = document.getElementById('log');
+  log.value += line + "\n";
+  log.scrollTop = log.scrollHeight;
+}
+
+async function api(path, options) {
+  const res = await fetch(path, options);
+  return res.json();
+}
+
+async function refreshPorts() {
+  const data = await api('/api/ports');
+  const ports = data.ports || [];
+  for (const id of ['portA', 'portB']) {
+    const sel = document.getElementById(id);
+    const prev = sel.value;
+    sel.innerHTML = '';
+    ports.forEach(p => {
+      const opt = document.createElement('option');
+      opt.value = p;
+      opt.textContent = p;
+      sel.appendChild(opt);
+    });
+    if (ports.includes(prev)) sel.value = prev;
+  }
+}
+
+async function connectNode(node) {
+  const port = document.getElementById(node === 'A' ? 'portA' : 'portB').value;
+  const out = await api('/api/connect', {
+    method: 'POST', headers: {'Content-Type':'application/json'},
+    body: JSON.stringify({node, port})
+  });
+  appendLog(`[SYS] connect ${node}: ${JSON.stringify(out)}`);
+}
+
+async function disconnectAll() {
+  const out = await api('/api/disconnect', {
+    method: 'POST', headers: {'Content-Type':'application/json'}, body: '{}'
+  });
+  appendLog(`[SYS] disconnect all: ${JSON.stringify(out)}`);
+}
+
+async function sendCmd(node, payload) {
+  const out = await api('/api/cmd', {
+    method: 'POST', headers: {'Content-Type':'application/json'},
+    body: JSON.stringify({node, payload})
+  });
+  appendLog(`[CMD] ${node} ${JSON.stringify(payload)} => ${JSON.stringify(out)}`);
+}
+
+async function requestStatus() {
+  await sendCmd('A', {cmd:'status'});
+  await sendCmd('B', {cmd:'status'});
+}
+
+async function setIntervalMs() {
+  const ms = parseInt(document.getElementById('txMs').value, 10);
+  await sendCmd('A', {cmd:'tx_interval', ms});
+}
+
+async function applyRf() {
+  const payload = {
+    cmd: 'rf_set',
+    freq_mhz: parseFloat(document.getElementById('freq').value),
+    sf: parseInt(document.getElementById('sf').value, 10),
+    bw_khz: parseFloat(document.getElementById('bw').value),
+    cr: parseInt(document.getElementById('cr').value, 10),
+    tx_power: parseInt(document.getElementById('txp').value, 10)
+  };
+  await sendCmd('A', payload);
+  await sendCmd('B', payload);
+}
+
+async function refreshState() {
+  const state = await api('/api/state');
+  document.getElementById('statusA').textContent = JSON.stringify(state.nodeA || {}, null, 2);
+  document.getElementById('statusB').textContent = JSON.stringify(state.nodeB || {}, null, 2);
+}
+
+async function pollEvents() {
+  const data = await api(`/api/events?last_id=${lastEventId}`);
+  const events = data.events || [];
+  for (const e of events) {
+    lastEventId = Math.max(lastEventId, e.id || 0);
+    appendLog(`[${new Date(e.ts * 1000).toLocaleTimeString()}] [${e.node}] ${JSON.stringify(e.payload)}`);
+  }
+}
+
+async function tick() {
+  try {
+    await refreshState();
+    await pollEvents();
+  } catch (e) {
+    appendLog(`[ERR] ${e}`);
+  }
+}
+
+refreshPorts();
+setInterval(tick, 1000);
+</script>
+</body>
+</html>
