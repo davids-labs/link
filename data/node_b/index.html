@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>LINK Flood Monitor</title>
+  <style>
+    :root{--bg:#f5efe1;--panel:rgba(255,252,246,.95);--ink:#1d2430;--muted:#657084;--line:#d8cfbf;--accent:#4d78b8;--good:#1c9d61;--bad:#d65151;--shadow:0 14px 32px rgba(58,49,31,.12)}
+    *{box-sizing:border-box}body{margin:0;font-family:"Trebuchet MS","Avenir Next","Gill Sans",sans-serif;color:var(--ink);background:radial-gradient(circle at top left,rgba(255,255,255,.8),transparent 30%),radial-gradient(circle at bottom right,rgba(95,141,194,.14),transparent 35%),linear-gradient(180deg,#f6f1e6,#efe6d5)}
+    .shell{max-width:1320px;margin:0 auto;padding:22px}.topbar{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:18px}.titleblock h1{margin:0;font-size:30px;letter-spacing:.02em}.titleblock p{margin:6px 0 0;color:var(--muted)}
+    .stamp{padding:10px 14px;border-radius:14px;background:rgba(255,255,255,.64);border:1px solid rgba(255,255,255,.7);box-shadow:var(--shadow);color:var(--muted);font-size:14px}
+    .tabs{display:inline-flex;gap:8px;padding:6px;border-radius:16px;background:rgba(255,255,255,.52);border:1px solid rgba(255,255,255,.9);box-shadow:var(--shadow);margin-bottom:18px}.tab{border:0;border-radius:12px;padding:11px 18px;font:inherit;cursor:pointer;background:transparent;color:var(--muted)}.tab.active{background:linear-gradient(180deg,#7e9fd0,#587cb4);color:#fff}
+    .view{display:none;gap:16px}.view.active{display:grid}.grid-home{grid-template-columns:2.2fr 1.2fr}.grid-data{grid-template-columns:1.3fr 1fr}.grid-settings{grid-template-columns:1.1fr .9fr}
+    .panel{background:var(--panel);border:1px solid rgba(255,255,255,.9);border-radius:22px;padding:18px;box-shadow:var(--shadow);backdrop-filter:blur(8px)}.panel h2,.panel h3{margin:0 0 10px;font-weight:700}.muted{color:var(--muted)}
+    .cards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}.cards.extra{grid-template-columns:repeat(4,minmax(0,1fr));margin-top:12px}.sensor-card{border-radius:18px;padding:14px;background:rgba(255,255,255,.86);border:2px solid var(--line);min-height:138px;display:flex;flex-direction:column;justify-content:space-between}.sensor-card.live{border-color:rgba(28,157,97,.62);box-shadow:inset 0 0 0 1px rgba(28,157,97,.18)}.sensor-card.simulated{border-color:rgba(214,81,81,.62);box-shadow:inset 0 0 0 1px rgba(214,81,81,.18)}
+    .badge{display:inline-flex;align-items:center;justify-content:center;font-size:11px;letter-spacing:.12em;text-transform:uppercase;padding:5px 9px;border-radius:999px;width:fit-content;font-weight:700}.badge.live{color:var(--good);background:rgba(28,157,97,.12)}.badge.simulated{color:var(--bad);background:rgba(214,81,81,.12)}
+    .reading{font-size:40px;line-height:1;font-weight:700;margin:8px 0}.statrow{display:flex;justify-content:space-between;gap:8px;color:var(--muted);font-size:14px}.right-stack,.left-stack,.chart-wrap{display:grid;gap:16px}
+    .map-card{min-height:320px;background:linear-gradient(180deg,rgba(57,108,168,.18),rgba(21,62,94,.28)),radial-gradient(circle at 30% 30%,rgba(255,255,255,.35),transparent 20%),#153652;color:#eef4ff;position:relative;overflow:hidden}
+    .mesh{position:absolute;inset:16px;border-radius:18px;border:1px solid rgba(255,255,255,.18);overflow:hidden}.mesh::before{content:"";position:absolute;inset:0;background-image:linear-gradient(rgba(255,255,255,.05) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.05) 1px,transparent 1px);background-size:28px 28px}
+    .node{position:absolute;width:12px;height:12px;border-radius:999px;background:#b9f3ff;box-shadow:0 0 0 6px rgba(120,214,255,.12),0 0 18px rgba(120,214,255,.5)}.node.real{background:#7ff8c3;box-shadow:0 0 0 7px rgba(127,248,195,.12),0 0 18px rgba(127,248,195,.55)}.meshline{position:absolute;height:2px;background:linear-gradient(90deg,rgba(127,248,195,.1),rgba(127,248,195,.75));transform-origin:left center}
+    canvas{width:100%;height:210px;border-radius:16px;background:rgba(249,246,240,.78);border:1px solid rgba(219,210,196,.7)}.events{display:grid;gap:10px;max-height:440px;overflow:auto;padding-right:6px}.event{padding:12px 14px;border-radius:14px;background:rgba(255,255,255,.88);border:1px solid rgba(219,210,196,.7)}.event strong{display:inline-block;min-width:68px}
+    .settings-form{display:grid;gap:12px}.field{display:grid;gap:6px}label{color:var(--muted);font-size:14px}input,button{font:inherit;border-radius:14px;border:1px solid rgba(210,201,188,.92);padding:12px 14px;background:rgba(255,255,255,.86);color:var(--ink)}button{cursor:pointer;background:linear-gradient(180deg,#f8fbff,#dfe9f8)}button.primary{color:#fff;background:linear-gradient(180deg,#6d93ca,#476ba2);border-color:rgba(71,107,162,.6)}
+    .network-pill{display:inline-flex;align-items:center;gap:8px;padding:8px 12px;border-radius:999px;background:rgba(77,120,184,.12);color:#3c6296;width:fit-content;font-size:14px}.mini-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.mini-card{padding:14px;border-radius:16px;background:rgba(255,255,255,.82);border:1px solid rgba(221,211,199,.92)}
+    @media (max-width:1100px){.grid-home,.grid-data,.grid-settings{grid-template-columns:1fr}.cards,.cards.extra{grid-template-columns:repeat(2,minmax(0,1fr))}}@media (max-width:700px){.cards,.cards.extra,.mini-grid{grid-template-columns:1fr}.topbar{flex-direction:column;align-items:flex-start}}
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <div class="topbar">
+      <div class="titleblock">
+        <h1>Mechanical Flood Sensors</h1>
+        <p>Node B dashboard for the live flood probe, the remote LoRa bridge, and the nearby BLE sensor link.</p>
+      </div>
+      <div class="stamp" id="lastUpdated">Last updated: waiting for packets</div>
+    </div>
+    <div class="tabs">
+      <button class="tab active" data-view="home">Home</button>
+      <button class="tab" data-view="data">Data</button>
+      <button class="tab" data-view="settings">Settings</button>
+    </div>
+
+    <section class="view grid-home active" id="home">
+      <div class="left-stack">
+        <div class="panel">
+          <h2>Live Sensor Board</h2>
+          <div class="cards" id="liveCards"></div>
+          <div class="cards extra" id="simCards"></div>
+        </div>
+        <div class="panel chart-wrap">
+          <div class="statrow"><h3>Flood Timeline</h3><span class="muted">24 hour minute buckets</span></div>
+          <canvas id="wetChart" width="860" height="220"></canvas>
+        </div>
+      </div>
+      <div class="right-stack">
+        <div class="panel map-card">
+          <h3>Link Topology</h3>
+          <p class="muted" style="color:rgba(238,244,255,.76);margin-top:4px;">Green nodes are real telemetry paths. Red-outlined cards elsewhere are simulated only.</p>
+          <div class="mesh">
+            <div class="node real" style="top:22%;left:22%;"></div>
+            <div class="node real" style="top:52%;left:54%;"></div>
+            <div class="node real" style="top:68%;left:76%;"></div>
+            <div class="meshline" style="width:36%;top:26%;left:24%;transform:rotate(17deg);"></div>
+            <div class="meshline" style="width:28%;top:58%;left:56%;transform:rotate(15deg);"></div>
+            <div class="meshline" style="width:53%;top:33%;left:24%;transform:rotate(26deg);opacity:.35;"></div>
+          </div>
+        </div>
+        <div class="panel chart-wrap">
+          <div class="statrow"><h3>Link Quality Over Time</h3><span class="muted">LoRa RSSI and BLE RSSI</span></div>
+          <canvas id="linkChart" width="420" height="220"></canvas>
+        </div>
+      </div>
+    </section>
+
+    <section class="view grid-data" id="data">
+      <div class="panel">
+        <div class="statrow"><h2>Recent Events</h2><span class="muted">Mirrored from Node B serial output</span></div>
+        <div class="events" id="events"></div>
+      </div>
+      <div class="panel">
+        <h2>Snapshot</h2>
+        <div class="mini-grid" id="snapshot"></div>
+      </div>
+    </section>
+
+    <section class="view grid-settings" id="settings">
+      <div class="panel">
+        <h2>Network Settings</h2>
+        <p class="muted">Node B tries saved Wi-Fi first, then falls back to its own hotspot if the network is blocked or unavailable.</p>
+        <form class="settings-form" id="networkForm">
+          <div class="field"><label for="ssid">School or local Wi-Fi SSID</label><input id="ssid" name="ssid" type="text" placeholder="Enter Wi-Fi SSID" /></div>
+          <div class="field"><label for="password">Wi-Fi password</label><input id="password" name="password" type="password" placeholder="Enter Wi-Fi password" /></div>
+          <div style="display:flex;gap:10px;flex-wrap:wrap;">
+            <button class="primary" type="submit">Save and Reconnect</button>
+            <button type="button" id="clearWifi">Clear Saved Wi-Fi</button>
+          </div>
+        </form>
+      </div>
+      <div class="panel">
+        <h2>Current Link Mode</h2>
+        <div class="network-pill" id="networkPill">Loading network state...</div>
+        <div class="mini-grid" style="margin-top:16px;" id="networkDetails"></div>
+      </div>
+    </section>
+  </div>
+
+  <script>
+    const dashboardApiKey = "linkadmin";
+    const fakeRooms=["Hallway Tray","Boiler Loft","North Sink","Storage Bay"];
+    const fakeStates=["Dry","Dry","Watch","Dry"];
+    document.querySelectorAll(".tab").forEach((button)=>button.addEventListener("click",()=>{document.querySelectorAll(".tab").forEach((tab)=>tab.classList.remove("active"));document.querySelectorAll(".view").forEach((view)=>view.classList.remove("active"));button.classList.add("active");document.getElementById(button.dataset.view).classList.add("active")}));
+    function setText(id,value){const el=document.getElementById(id);if(el)el.textContent=value}
+    function metric(label,value){return `<div class="mini-card"><div class="muted">${label}</div><div style="margin-top:8px;font-size:26px;font-weight:700;">${value}</div></div>`}
+    function cardMarkup(title,subtitle,badge,badgeClass,reading,footerA,footerB,variant){return `<article class="sensor-card ${variant}"><div><div class="badge ${badgeClass}">${badge}</div><h3 style="margin:10px 0 2px;">${title}</h3><div class="muted">${subtitle}</div><div class="reading">${reading}</div></div><div class="statrow"><span>${footerA}</span><span>${footerB}</span></div></article>`}
+    function buildFakeCards(){document.getElementById("simCards").innerHTML=fakeRooms.map((room,index)=>cardMarkup(room,"Simulated node for the demo layout","SIMULATED","simulated",fakeStates[index%fakeStates.length],`LoRa ${-92+(index*4)} dBm`,"not persisted","simulated")).join("")}
+    function drawChart(canvasId,history,kind){const canvas=document.getElementById(canvasId);const ctx=canvas.getContext("2d");ctx.clearRect(0,0,canvas.width,canvas.height);ctx.fillStyle="#f9f5ed";ctx.fillRect(0,0,canvas.width,canvas.height);ctx.strokeStyle="rgba(111,123,149,.2)";ctx.lineWidth=1;for(let i=0;i<5;i+=1){const y=20+(i*(canvas.height-40)/4);ctx.beginPath();ctx.moveTo(24,y);ctx.lineTo(canvas.width-24,y);ctx.stroke()}if(!history.length){ctx.fillStyle="#7a8798";ctx.font="16px Trebuchet MS";ctx.fillText("Waiting for history samples",34,canvas.height/2);return}const plot=history.slice(-240);const maxX=plot.length-1||1;const pointValue=(point)=>kind==="wet"?(point[1]?1:0):(kind==="lora"?point[2]:point[3]);const values=plot.map(pointValue);const min=kind==="wet"?0:Math.min(...values,-110);const max=kind==="wet"?1:Math.max(...values,-20);const range=max-min||1;ctx.lineWidth=3;ctx.strokeStyle=kind==="wet"?"#1c9d61":"#4d78b8";ctx.beginPath();plot.forEach((point,index)=>{const x=26+((canvas.width-52)*index/maxX);const value=pointValue(point);const y=canvas.height-26-(((value-min)/range)*(canvas.height-52));if(index===0)ctx.moveTo(x,y);else ctx.lineTo(x,y)});ctx.stroke();if(kind!=="wet"){ctx.strokeStyle="rgba(28,157,97,.7)";ctx.beginPath();plot.forEach((point,index)=>{const x=26+((canvas.width-52)*index/maxX);const value=point[3];const y=canvas.height-26-(((value-min)/range)*(canvas.height-52));if(index===0)ctx.moveTo(x,y);else ctx.lineTo(x,y)});ctx.stroke()}}
+    function renderSnapshot(state){const flood=state.flood||{};const node=(state.links||{}).node_a||{};const sensor=(state.links||{}).sensor_ble||{};document.getElementById("snapshot").innerHTML=[metric("Flood State",(flood.state||"waiting").toUpperCase()),metric("LoRa RSSI",`${node.lora_rssi??"--"} dBm`),metric("BLE RSSI",`${sensor.rssi??"--"} dBm`),metric("Packet Seq",`${flood.seq??0}`)].join("")}
+    function renderLiveCards(state){const flood=state.flood||{};const node=(state.links||{}).node_a||{};const sensor=(state.links||{}).sensor_ble||{};document.getElementById("liveCards").innerHTML=[cardMarkup("Flood Probe","Remote wet/dry sensor","LIVE","live",(flood.state||"waiting").toUpperCase(),`Seq ${flood.seq??0}`,`Age ${Math.round((flood.age_ms||0)/1000)}s`,"live"),cardMarkup("Node A LoRa Bridge","Remote Heltec uplink","LIVE","live",node.healthy?"ONLINE":"STALE",`RSSI ${node.lora_rssi??"--"} dBm`,`RX ${node.rx_count??0}`,"live"),cardMarkup("ESP32-S3 BLE Link","Nearby flood probe link","LIVE","live",sensor.connected?"LOCKED":"LOST",`BLE ${sensor.rssi??"--"} dBm`,sensor.fault?"fault flagged":"healthy","live")].join("")}
+    function renderEvents(events){const mount=document.getElementById("events");if(!events.length){mount.innerHTML=`<div class="event muted">Waiting for live events from Node B.</div>`;return}mount.innerHTML=events.slice().reverse().map((event)=>`<div class="event"><div class="muted">T+${Math.round((event.ms||0)/1000)}s</div><div style="margin-top:4px;"><strong>${event.topic}</strong> ${event.detail}</div></div>`).join("")}
+    function renderNetwork(network){setText("networkPill",`${(network.mode||"init").toUpperCase()} • ${network.ip||"0.0.0.0"}`);document.getElementById("ssid").value=network.mode==="sta"?(network.ssid||""):"";document.getElementById("networkDetails").innerHTML=[metric("Mode",(network.mode||"init").toUpperCase()),metric("IP Address",network.ip||"0.0.0.0"),metric("Saved SSID",network.ssid||"none"),metric("Fallback AP",network.ap_ssid||"LINK-NODE-B")].join("")}
+    async function fetchJson(path,options){const response=await fetch(path,options);if(!response.ok)throw new Error(`${path} -> ${response.status}`);return response.json()}
+    async function refreshAll(){const[state,history,events,network]=await Promise.all([fetchJson("/api/state"),fetchJson("/api/history"),fetchJson("/api/events"),fetchJson("/api/network")]);renderLiveCards(state);renderSnapshot(state);renderEvents(events.events||[]);renderNetwork(network);drawChart("wetChart",history.points||[],"wet");drawChart("linkChart",history.points||[],"lora");setText("lastUpdated",`Last updated: ${new Date().toLocaleTimeString()}`)}
+    document.getElementById("networkForm").addEventListener("submit",async(event)=>{event.preventDefault();const ssid=document.getElementById("ssid").value.trim();const password=document.getElementById("password").value;await fetchJson("/api/network",{method:"POST",headers:{"Content-Type":"application/json","X-Api-Key":dashboardApiKey},body:JSON.stringify({ssid,password})});document.getElementById("password").value="";await refreshAll()});
+    document.getElementById("clearWifi").addEventListener("click",async()=>{await fetchJson("/api/network",{method:"POST",headers:{"Content-Type":"application/json","X-Api-Key":dashboardApiKey},body:JSON.stringify({ssid:"",password:""})});await refreshAll()});
+    buildFakeCards();refreshAll().catch((error)=>setText("lastUpdated",`Dashboard waiting: ${error.message}`));setInterval(()=>{refreshAll().catch((error)=>setText("lastUpdated",`Refresh issue: ${error.message}`))},3000);
+  </script>
+</body>
+</html>
