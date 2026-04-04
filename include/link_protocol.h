@@ -33,12 +33,31 @@ inline constexpr char kAccessPointSsid[] = "LINK-NODE-B";
 inline constexpr char kAccessPointPassword[] = "linkflood";
 inline constexpr uint32_t kStaConnectWindowMs = 15000;
 
+struct MetricsSnapshot {
+  uint32_t uptimeMs = 0;
+  uint32_t loraPacketsRx = 0;
+  uint32_t loraPacketsLost = 0;
+  uint32_t bleConnectionTime = 0;
+  uint32_t bleDisconnectionCount = 0;
+  float loraSuccessRate = 0.0f;
+  float bleStabilityPct = 0.0f;
+};
+
+struct AlertPreferences {
+  int16_t rssiAlertThreshold = -100;
+  bool webhookEnabled = false;
+  char webhookUrl[256] = "";
+  bool alertOnWet = true;
+  bool alertOnFault = true;
+};
+
 struct SensorReading {
   uint32_t seq = 0;
   bool wet = false;
   bool fault = false;
   uint32_t sampleMs = kSensorSampleMs;
   uint32_t updatedAtMs = 0;
+  uint8_t battery = 100;
   bool valid = false;
 };
 
@@ -51,6 +70,7 @@ struct FloodPacket {
   uint32_t ageMs = 0;
   int bleRssi = 0;
   uint32_t uptimeMs = 0;
+  uint8_t probeBattery = 100;
   bool valid = false;
 };
 
@@ -59,6 +79,7 @@ inline void fillSensorJson(JsonObject obj, const SensorReading& reading) {
   obj["wet"] = reading.wet ? 1 : 0;
   obj["fault"] = reading.fault ? 1 : 0;
   obj["sample_ms"] = reading.sampleMs;
+  obj["battery"] = reading.battery;
 }
 
 inline void fillFloodJson(JsonObject obj, const FloodPacket& packet) {
@@ -71,6 +92,7 @@ inline void fillFloodJson(JsonObject obj, const FloodPacket& packet) {
   obj["age_ms"] = packet.ageMs;
   obj["rssi"] = packet.bleRssi;
   obj["uptime_ms"] = packet.uptimeMs;
+  obj["battery"] = packet.probeBattery;
 }
 
 inline String renderSensorPayload(const SensorReading& reading) {
@@ -100,6 +122,7 @@ inline bool parseSensorPayload(const String& payload, SensorReading& out) {
   out.wet = (doc["wet"] | 0) == 1;
   out.fault = (doc["fault"] | 0) == 1;
   out.sampleMs = doc["sample_ms"] | kSensorSampleMs;
+  out.battery = doc["battery"] | 100;
   out.updatedAtMs = millis();
   out.valid = true;
   return true;
@@ -125,6 +148,7 @@ inline bool parseFloodPayload(const String& payload, FloodPacket& out) {
   out.ageMs = doc["age_ms"] | 0;
   out.bleRssi = doc["rssi"] | 0;
   out.uptimeMs = doc["uptime_ms"] | 0;
+  out.probeBattery = doc["battery"] | 100;
   out.valid = true;
   return true;
 }

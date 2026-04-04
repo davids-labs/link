@@ -134,6 +134,7 @@ void sampleSensor() {
   gReading.valid = true;
   gReading.wet = gStableWet;
   gReading.fault = gFault;
+  gReading.battery = 100;
   gReading.sampleMs = linkproto::kSensorSampleMs;
   gReading.updatedAtMs = millis();
 

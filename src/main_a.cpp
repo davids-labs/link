@@ -34,6 +34,7 @@ static uint32_t gLastAckWaitMs = 0;
 static uint32_t gAckSuccessCount = 0;
 static uint32_t gAckFailCount = 0;
 static uint8_t gConsecutiveAckFails = 0;
+static bool gWarnedNoSensor = false;
 
 static String gLine;
 
@@ -502,8 +503,7 @@ void sanitizeRadioConfig(float& freqMhz, int& sf, float& bwKhz, int& cr, int& tx
 
 bool isAuthorizedMutation() {
   const String headerKey = gServer.header("X-Api-Key");
-  const String queryKey = gServer.hasArg("key") ? gServer.arg("key") : "";
-  return headerKey.equals(kControlApiKey) || queryKey.equals(kControlApiKey);
+  return headerKey.equals(kControlApiKey);
 }
 
 bool waitForAck(uint32_t expectedSeq, uint32_t timeoutMs) {
@@ -591,6 +591,7 @@ void handleSensorPayload(const String& payload, const char* source) {
             gSensorState.seq != incoming.seq;
 
   gSensorState = incoming;
+  gWarnedNoSensor = false;
   if (gBleClient && gBleClient->isConnected()) {
     gBleRssi = gBleClient->getRssi();
   }
@@ -800,8 +801,10 @@ void sendFloodPacket(bool changedFlag) {
   bool bleConnected = false;
   int bleRssi = 0;
   uint32_t sensorUpdatedAtMs = 0;
+  bool sensorValid = false;
 
   lockState();
+  sensorValid = gSensorState.valid;
   packet.seq = gSensorState.seq;
   packet.wet = gSensorState.wet;
   packet.changed = changedFlag;
@@ -812,7 +815,25 @@ void sendFloodPacket(bool changedFlag) {
   packet.bleConnected = bleConnected;
   packet.ageMs = gSensorState.valid ? (millis() - sensorUpdatedAtMs) : millis();
   packet.bleRssi = bleConnected ? bleRssi : 0;
+  packet.probeBattery = gSensorState.battery;
   unlockState();
+
+  if (!sensorValid) {
+    bool shouldWarn = false;
+    lockState();
+    if (!gWarnedNoSensor) {
+      gWarnedNoSensor = true;
+      shouldWarn = true;
+    }
+    unlockState();
+
+    if (shouldWarn) {
+      appendEvent("lora", "skip tx: sensor not initialized");
+      emitStatus("skip_tx_no_sensor");
+    }
+    return;
+  }
+
   packet.uptimeMs = millis();
 
   String payload = linkproto::renderFloodPayload(packet);
@@ -987,6 +1008,9 @@ void pumpSerialCommands() {
 }
 
 void handleIndex() {
+  gServer.sendHeader("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0");
+  gServer.sendHeader("Pragma", "no-cache");
+  gServer.sendHeader("Expires", "0");
   gServer.send_P(200, "text/html", kControlHtml);
 }
 

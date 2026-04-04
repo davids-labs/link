@@ -6,22 +6,18 @@
   <title>Heltec LoRa Dashboard</title>
   <style>
     :root {
-      --bg: #f6f3ea;
-      --panel: #fffdf7;
-      --ink: #17222d;
-      --accent: #0f766e;
-      --accent2: #b45309;
-      --border: #d7d2c7;
+      --bg: #edf1f4;
+      --panel: #ffffff;
+      --ink: #18222d;
+      --accent: #0f5f8f;
+      --border: #c9d2db;
     }
     * { box-sizing: border-box; }
     body {
       margin: 0;
       font-family: "Trebuchet MS", "Segoe UI", sans-serif;
       color: var(--ink);
-      background:
-        radial-gradient(circle at 20% 0%, #fffbe8 0, transparent 40%),
-        radial-gradient(circle at 80% 100%, #eef8ff 0, transparent 35%),
-        var(--bg);
+      background: var(--bg);
     }
     .wrap { max-width: 1200px; margin: 0 auto; padding: 20px; }
     h1 { margin: 0 0 12px; letter-spacing: 0.5px; }
@@ -29,9 +25,7 @@
     .card {
       background: var(--panel);
       border: 1px solid var(--border);
-      border-radius: 12px;
       padding: 12px;
-      box-shadow: 0 1px 0 #fff inset;
     }
     .span6 { grid-column: span 6; }
     .span12 { grid-column: span 12; }
@@ -41,25 +35,24 @@
     .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
     input, select, button {
       border: 1px solid var(--border);
-      border-radius: 8px;
       padding: 8px 10px;
       background: #fff;
       color: var(--ink);
     }
     button {
-      background: linear-gradient(#fdfdfd, #ece7dd);
+      background: #fff;
       cursor: pointer;
     }
     button.primary {
-      background: linear-gradient(#d4fff5, #bbf7ea);
-      border-color: #7fd8c9;
+      background: var(--accent);
+      color: #fff;
+      border-color: var(--accent);
     }
     .status {
       font-size: 14px;
       padding: 8px;
-      border-radius: 8px;
-      background: #f8f8f8;
-      border: 1px dashed var(--border);
+      background: #f8fafc;
+      border: 1px solid var(--border);
       white-space: pre-wrap;
     }
     #log {
@@ -67,12 +60,11 @@
       min-height: 320px;
       resize: vertical;
       border: 1px solid var(--border);
-      border-radius: 8px;
       padding: 10px;
       font-family: Consolas, monospace;
       font-size: 12px;
-      background: #111827;
-      color: #c7ffd8;
+      background: #10161d;
+      color: #d2ffd2;
     }
     .muted { color: #5b6772; font-size: 13px; }
   </style>

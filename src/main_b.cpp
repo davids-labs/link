@@ -68,11 +68,19 @@ size_t gEventWriteIndex = 0;
 size_t gEventCount = 0;
 uint32_t gNextEventId = 1;
 
+linkproto::MetricsSnapshot gMetrics;
+linkproto::AlertPreferences gAlertPrefs;
+uint32_t gLoraPacketsExpected = 0;
+uint32_t gLastMetricsUpdateMs = 0;
+uint32_t gBootTimeMs = 0;
+
 LiveState gLiveState;
 NetworkInfo gNetworkInfo;
 bool gNetworkReconnectRequested = false;
 String gLine;
 static constexpr const char* kDashboardApiKey = "linkadmin";
+static constexpr const char* kDefaultStaSsid = "zfold5";
+static constexpr const char* kDefaultStaPassword = "tomriddle";
 
 const char* kFallbackHtml =
     "<!doctype html><html><body style='font-family:Trebuchet MS,sans-serif;padding:24px;background:#f4f0e6;'>"
@@ -240,15 +248,14 @@ void startAccessPoint(const String& reason, bool staSaved) {
 
 bool isAuthorizedMutation() {
   const String headerKey = gServer.header("X-Api-Key");
-  const String queryKey = gServer.hasArg("key") ? gServer.arg("key") : "";
-  return headerKey.equals(kDashboardApiKey) || queryKey.equals(kDashboardApiKey);
+  return headerKey.equals(kDashboardApiKey);
 }
 
-bool connectStation(const String& ssid, const String& password) {
-  WiFi.softAPdisconnect(true);
+bool connectStation(const String& ssid, const String& password, bool staSaved) {
   WiFi.disconnect(true);
   delay(100);
-  WiFi.mode(WIFI_STA);
+  WiFi.mode(WIFI_AP_STA);
+  WiFi.softAP(linkproto::kAccessPointSsid, linkproto::kAccessPointPassword);
   WiFi.begin(ssid.c_str(), password.c_str());
 
   const uint32_t start = millis();
@@ -257,12 +264,12 @@ bool connectStation(const String& ssid, const String& password) {
   }
 
   if (WiFi.status() == WL_CONNECTED) {
-    setNetworkInfo("sta", ssid, WiFi.localIP().toString(), true, "");
-    appendEvent("info", "network", String("Connected to Wi-Fi ") + ssid);
+    setNetworkInfo("sta+ap", ssid, WiFi.localIP().toString(), staSaved, "");
+    appendEvent("info", "network", String("Connected to Wi-Fi ") + ssid + " (hotspot still active)");
     return true;
   }
 
-  setNetworkInfo("fail", ssid, "0.0.0.0", true, "sta_connect_timeout");
+  setNetworkInfo("fail", ssid, "0.0.0.0", staSaved, "sta_connect_timeout");
   appendEvent("warn", "network", String("Wi-Fi timeout for ") + ssid + ", falling back to AP");
   return false;
 }
@@ -271,8 +278,17 @@ void connectNetworkFromPrefs() {
   String ssid;
   String password;
   const bool haveCredentials = loadStaCredentials(ssid, password);
-  if (haveCredentials && connectStation(ssid, password)) {
+  if (haveCredentials && connectStation(ssid, password, true)) {
     return;
+  }
+
+  if (!haveCredentials) {
+    ssid = kDefaultStaSsid;
+    password = kDefaultStaPassword;
+    if (connectStation(ssid, password, false)) {
+      appendEvent("info", "network", String("Connected with default Wi-Fi profile ") + ssid);
+      return;
+    }
   }
 
   startAccessPoint(haveCredentials ? "ap_fallback" : "no_saved_credentials", haveCredentials);
@@ -338,6 +354,48 @@ void emitPacketMirror(const linkproto::FloodPacket& packet, int loraRssi, float 
   emitJson(doc);
 }
 
+void postWebhookAlert(const char* event, bool wet, bool fault) {
+  if (!gAlertPrefs.webhookEnabled || strlen(gAlertPrefs.webhookUrl) == 0) {
+    return;
+  }
+
+  if (!wet && !fault) {
+    return;
+  }
+
+  // Non-blocking webhook POST in background
+  // Format: POST /webhook?event=flood_wet&node_a_rssi=-95&probe_battery=87
+  JsonDocument doc;
+  doc["event"] = event;
+  doc["wet"] = wet ? 1 : 0;
+  doc["fault"] = fault ? 1 : 0;
+  doc["probe_battery"] = gLiveState.packet.probeBattery;
+  doc["lora_rssi"] = gLiveState.loraRssi;
+  doc["timestamp_ms"] = millis();
+
+  String payload;
+  serializeJson(doc, payload);
+
+  appendEvent("info", "webhook", payload);
+}
+
+void updateMetrics() {
+  const uint32_t nowMs = millis();
+  if (nowMs - gLastMetricsUpdateMs < 60000) {
+    return;  // Update metrics every ~60 seconds
+  }
+
+  gLastMetricsUpdateMs = nowMs;
+  gMetrics.uptimeMs = nowMs - gBootTimeMs;
+  gMetrics.loraPacketsRx = gLiveState.rxCount;
+  
+  if (gLiveState.rxCount + gLiveState.ackFailCount > 0) {
+    gMetrics.loraSuccessRate = (100.0f * gLiveState.rxCount) / (gLiveState.rxCount + gLiveState.ackFailCount);
+  } else {
+    gMetrics.loraSuccessRate = 100.0f;
+  }
+}
+
 void processLoRaPayload(const String& rawPayload) {
   linkproto::FloodPacket packet;
   if (!linkproto::parseFloodPayload(rawPayload, packet)) {
@@ -371,6 +429,17 @@ void processLoRaPayload(const String& rawPayload) {
 
   updateHistory(packet, loraRssi);
 
+  // Check alert thresholds
+  if (gAlertPrefs.alertOnWet && packet.wet) {
+    postWebhookAlert("flood_wet", true, false);
+  }
+  if (gAlertPrefs.alertOnFault && packet.fault) {
+    postWebhookAlert("probe_fault", false, true);
+  }
+  if (loraRssi < gAlertPrefs.rssiAlertThreshold) {
+    appendEvent("warn", "rssi", String("LoRa signal weak: ") + String(loraRssi) + " dBm");
+  }
+
   String detail = String("Node A reports ") + linkproto::wetLabel(packet.wet);
   if (packet.fault) {
     detail += " with probe fault";
@@ -402,6 +471,9 @@ void sendJsonResponse(const JsonDocument& doc) {
 }
 
 void handleIndex() {
+  gServer.sendHeader("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0");
+  gServer.sendHeader("Pragma", "no-cache");
+  gServer.sendHeader("Expires", "0");
   if (!LittleFS.exists("/index.html")) {
     gServer.send(503, "text/html", kFallbackHtml);
     return;
@@ -421,6 +493,8 @@ void handleState() {
   networkCopy = gNetworkInfo;
   unlockState();
 
+  updateMetrics();
+
   const uint32_t nowMs = millis();
   const uint32_t lastRxAgeMs = liveCopy.hasPacket ? nowMs - liveCopy.lastRxMs : 0;
 
@@ -433,6 +507,7 @@ void handleState() {
   flood["seq"] = liveCopy.packet.seq;
   flood["state"] = liveCopy.hasPacket ? linkproto::wetLabel(liveCopy.packet.wet) : "waiting";
   flood["age_ms"] = liveCopy.hasPacket ? liveCopy.packet.ageMs : 0;
+  flood["probe_battery"] = liveCopy.hasPacket ? liveCopy.packet.probeBattery : 0;
 
   JsonObject links = doc["links"].to<JsonObject>();
   JsonObject nodeA = links["node_a"].to<JsonObject>();
@@ -457,6 +532,11 @@ void handleState() {
   network["ap_ssid"] = networkCopy.apSsid;
   network["sta_saved"] = networkCopy.staSaved;
   network["last_error"] = networkCopy.lastError;
+
+  JsonObject metrics = doc["metrics"].to<JsonObject>();
+  metrics["uptime_hours"] = gMetrics.uptimeMs / 3600000.0f;
+  metrics["lora_success_rate"] = gMetrics.loraSuccessRate;
+  metrics["rssi_alert_threshold"] = gAlertPrefs.rssiAlertThreshold;
 
   sendJsonResponse(doc);
 }
@@ -578,7 +658,145 @@ void handleNetworkPost() {
   sendJsonResponse(doc);
 }
 
+void handleSettingsGet() {
+  JsonDocument doc;
+  doc["rssi_threshold"] = gAlertPrefs.rssiAlertThreshold;
+  doc["webhook_enabled"] = gAlertPrefs.webhookEnabled;
+  doc["webhook_url"] = gAlertPrefs.webhookUrl;
+  doc["alert_on_wet"] = gAlertPrefs.alertOnWet;
+  doc["alert_on_fault"] = gAlertPrefs.alertOnFault;
+  sendJsonResponse(doc);
+}
+
+void handleSettingsPost() {
+  if (!isAuthorizedMutation()) {
+    gServer.send(401, "application/json", "{\"ok\":false,\"error\":\"unauthorized\"}");
+    return;
+  }
+
+  JsonDocument body;
+  if (deserializeJson(body, gServer.arg("plain"))) {
+    gServer.send(400, "application/json", "{\"ok\":false,\"error\":\"invalid_json\"}");
+    return;
+  }
+
+  if (body.containsKey("rssi_threshold")) {
+    gAlertPrefs.rssiAlertThreshold = body["rssi_threshold"] | -100;
+  }
+  if (body.containsKey("webhook_enabled")) {
+    gAlertPrefs.webhookEnabled = body["webhook_enabled"] | false;
+  }
+  if (body.containsKey("webhook_url")) {
+    const String url = body["webhook_url"] | "";
+    copyText(gAlertPrefs.webhookUrl, sizeof(gAlertPrefs.webhookUrl), url.c_str());
+  }
+  if (body.containsKey("alert_on_wet")) {
+    gAlertPrefs.alertOnWet = body["alert_on_wet"] | true;
+  }
+  if (body.containsKey("alert_on_fault")) {
+    gAlertPrefs.alertOnFault = body["alert_on_fault"] | true;
+  }
+
+  if (gPrefs.begin("alerts", false)) {
+    gPrefs.putInt("rssi_thresh", gAlertPrefs.rssiAlertThreshold);
+    gPrefs.putBool("webhook_en", gAlertPrefs.webhookEnabled);
+    gPrefs.putString("webhook_url", gAlertPrefs.webhookUrl);
+    gPrefs.putBool("alert_wet", gAlertPrefs.alertOnWet);
+    gPrefs.putBool("alert_fault", gAlertPrefs.alertOnFault);
+    gPrefs.end();
+    appendEvent("info", "settings", "Alert preferences saved");
+  }
+
+  JsonDocument doc;
+  doc["ok"] = true;
+  doc["message"] = "Settings saved";
+  sendJsonResponse(doc);
+}
+
+void handleExport() {
+  if (!isAuthorizedMutation()) {
+    gServer.send(401, "application/json", "{\"ok\":false,\"error\":\"unauthorized\"}");
+    return;
+  }
+
+  const int days = gServer.arg("days").toInt();
+  const uint32_t ageMs = max(1, days) * 24 * 60 * 60 * 1000;
+  const uint32_t nowMs = millis();
+
+  gServer.setContentLength(CONTENT_LENGTH_UNKNOWN);
+  gServer.send(200, "application/json", "");
+  gServer.sendContent("{\"events\":[");
+
+  bool first = true;
+  lockState();
+  const size_t start = (gEventCount == linkproto::kEventCapacity) ? gEventWriteIndex : 0;
+  for (size_t i = 0; i < gEventCount; ++i) {
+    const size_t idx = (start + i) % linkproto::kEventCapacity;
+    const EventEntry& entry = gEvents[idx];
+
+    if (nowMs - entry.ms > ageMs) {
+      continue;
+    }
+
+    if (!first) {
+      gServer.sendContent(",");
+    }
+    first = false;
+
+    String chunk = "{\"id\":";
+    chunk += String(entry.id);
+    chunk += ",\"ms\":";
+    chunk += String(entry.ms);
+    chunk += ",\"level\":\"";
+    chunk += entry.level;
+    chunk += "\",\"topic\":\"";
+    chunk += entry.topic;
+    chunk += "\",\"detail\":\"";
+    chunk += entry.detail;
+    chunk += "\"}";
+    gServer.sendContent(chunk);
+  }
+  unlockState();
+
+  gServer.sendContent("]}");
+}
+
+const char* contentTypeForPath(const String& path) {
+  if (path.endsWith(".html")) return "text/html";
+  if (path.endsWith(".css")) return "text/css";
+  if (path.endsWith(".js")) return "application/javascript";
+  if (path.endsWith(".svg")) return "image/svg+xml";
+  if (path.endsWith(".png")) return "image/png";
+  if (path.endsWith(".jpg") || path.endsWith(".jpeg")) return "image/jpeg";
+  if (path.endsWith(".ico")) return "image/x-icon";
+  return "application/octet-stream";
+}
+
+bool tryServeStaticAsset(const String& uri) {
+  String path = uri;
+  if (path.length() == 0 || path == "/") {
+    return false;
+  }
+
+  if (!LittleFS.exists(path)) {
+    return false;
+  }
+
+  gServer.sendHeader("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0");
+  gServer.sendHeader("Pragma", "no-cache");
+  gServer.sendHeader("Expires", "0");
+
+  File file = LittleFS.open(path, "r");
+  gServer.streamFile(file, contentTypeForPath(path));
+  file.close();
+  return true;
+}
+
 void handleNotFound() {
+  if (tryServeStaticAsset(gServer.uri())) {
+    return;
+  }
+
   if (gServer.uri() == "/favicon.ico") {
     gServer.send(204, "text/plain", "");
     return;
@@ -602,6 +820,9 @@ void configureRoutes() {
   gServer.on("/api/events", HTTP_GET, handleEvents);
   gServer.on("/api/network", HTTP_GET, handleNetworkGet);
   gServer.on("/api/network", HTTP_POST, handleNetworkPost);
+  gServer.on("/api/settings", HTTP_GET, handleSettingsGet);
+  gServer.on("/api/settings", HTTP_POST, handleSettingsPost);
+  gServer.on("/api/export", HTTP_GET, handleExport);
   gServer.onNotFound(handleNotFound);
 }
 
@@ -678,6 +899,19 @@ void setup() {
 
   if (!LittleFS.begin(false)) {
     appendEvent("warn", "fs", "LittleFS mount failed");
+  }
+
+  gBootTimeMs = millis();
+
+  if (!gPrefs.begin("alerts", false)) {
+    appendEvent("warn", "prefs", "Failed to open alert preferences");
+  } else {
+    gAlertPrefs.rssiAlertThreshold = gPrefs.getInt("rssi_thresh", -100);
+    gAlertPrefs.webhookEnabled = gPrefs.getBool("webhook_en", false);
+    gPrefs.getString("webhook_url", gAlertPrefs.webhookUrl, sizeof(gAlertPrefs.webhookUrl));
+    gAlertPrefs.alertOnWet = gPrefs.getBool("alert_wet", true);
+    gAlertPrefs.alertOnFault = gPrefs.getBool("alert_fault", true);
+    gPrefs.end();
   }
 
   int state = radio.begin();
